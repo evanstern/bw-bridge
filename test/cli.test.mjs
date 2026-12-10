@@ -170,7 +170,7 @@ test("lock locks the CLI profile", async () => {
   }
 });
 
-test("approve refuses when no person is at a terminal", async () => {
+test("approve refuses piped input", async () => {
   const home = await tempHome();
   try {
     await run(home, ["add-vault", "work", "https://vault.example.test", "--allow-use"]);
@@ -190,7 +190,7 @@ test("approve refuses when no person is at a terminal", async () => {
     // The test runner's child has pipes, not a terminal: exactly an agent's shell.
     const result = await run(home, ["approve", "work"]);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /needs a person at a terminal/);
+    assert.match(result.stderr, /needs a terminal/);
     await assert.rejects(() => fs.stat(path.join(home, "approvals.json")));
   } finally {
     await fs.rm(home, { recursive: true, force: true });

@@ -50,9 +50,10 @@ These are the security design. Do not change one without the operator's decision
 16. `run_approved` accepts a vault name and an approval name. It never accepts a command, a binding or a directory.
 17. A stored approval is not trusted alone. The person confirms each approval once per server session, and again when its record changes. Anything but an explicit yes runs nothing.
 18. `run_approved` runs the pinned absolute program path. It checks every pin before the confirmation and again before the run.
-19. `bw-bridge approve` needs a terminal. Add no flag, variable or input that skips the terminal check or the typed confirmation.
+19. The confirmation shows the whole command, directory and field list. An approval that does not fit is refused, never shortened. Only item names are clipped.
+20. `bw-bridge approve` refuses piped input and needs a typed confirmation. Add no flag or variable that skips either. This check is a speed bump; rule 17 is the control.
 
-Tests pin invariants 1, 2, 3, 5, 7, 8 and 11 through 19. Keep them green and extend them with any change to the tool surface.
+Tests pin invariants 1, 2, 3, 5, 7, 8 and 11 through 20. Keep them green and extend them with any change to the tool surface.
 
 ## Known limits
 

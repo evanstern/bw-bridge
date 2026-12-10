@@ -250,7 +250,7 @@ test("the approve flow saves only after the person types the name twice", async 
     assert.match(text, /1: "deploy\.js"/);
     assert.match(text, /2: "--fast"/);
     assert.ok(text.includes(`Directory: ${dir}`));
-    assert.ok(text.includes(`TOKEN = field:authkey of item ${ITEM}`));
+    assert.ok(text.includes(`TOKEN = "field:authkey" of item ${ITEM}`));
     assert.ok(text.includes(path.join(dir, "deploy.js")));
     assert.match(text, /WARNING: node runs other code/);
 

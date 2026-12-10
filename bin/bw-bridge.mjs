@@ -286,11 +286,12 @@ async function approve(home, env, args) {
   if (!VAULT_NAME.test(name ?? "")) die("Invalid vault name.");
   const config = await loadConfig(home);
   if (!config.vaults[name]) die(`Unknown vault "${name}".`);
-  // An approval removes a permission prompt, so a person has to be the one
-  // typing. Piped or scripted input is refused; there is no flag to skip this.
+  // An approval removes a permission prompt, so piped input is refused and no
+  // flag skips this. It is a speed bump: a program that fakes a terminal gets
+  // past it. The control is the confirmation dialog the server shows.
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     die(
-      "`bw-bridge approve` needs a person at a terminal. It does not accept piped input.",
+      "`bw-bridge approve` needs a terminal. It does not accept piped input.",
     );
   }
   if (!config.vaults[name].allowUse) {

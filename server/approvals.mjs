@@ -21,6 +21,50 @@ export const APPROVAL_NAME = VAULT_NAME;
 const MAX_ARGS = 64;
 const MAX_BINDINGS = 20;
 
+// The confirmation dialog must show an approval in full: it is the only check
+// on a record that someone else wrote into the store. An approval that does
+// not fit is refused, never shortened.
+export const DIALOG_LIMITS = {
+  command: 600,
+  cwd: 200,
+  bindings: 6,
+  name: 64,
+  field: 100,
+};
+
+/** Text with nothing invisible in it: quoted, and non-ASCII shown as escapes. */
+export function visible(text) {
+  return JSON.stringify(String(text)).replace(
+    /[^\x20-\x7e]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+const plain = (text) => (/^[\x21-\x7e]+$/.test(text) ? text : visible(text));
+
+/** The command as a person reads it: the program, then each argument quoted. */
+export function renderCommand(command) {
+  return [plain(command[0]), ...command.slice(1).map(visible)].join(" ");
+}
+
+export function renderDirectory(cwd) {
+  return plain(cwd);
+}
+
+/** True when the whole approval can be shown in the confirmation dialog. */
+export function fitsDialog({ command, env, cwd }) {
+  return (
+    renderCommand(command).length <= DIALOG_LIMITS.command &&
+    renderDirectory(cwd).length <= DIALOG_LIMITS.cwd &&
+    env.length <= DIALOG_LIMITS.bindings &&
+    env.every(
+      (binding) =>
+        binding.name.length <= DIALOG_LIMITS.name &&
+        visible(binding.field).length <= DIALOG_LIMITS.field,
+    )
+  );
+}
+
 const bindingSchema = z.strictObject({
   name: z.string().min(1).max(128),
   item: z.string().regex(UUID),
@@ -258,6 +302,9 @@ export async function buildApproval(use, { pathVariable = "", now = new Date() }
   const program = await resolveProgram(use.command[0], use.cwd, pathVariable);
   if (!program) return { error: "program_not_found" };
   const command = [program, ...use.command.slice(1)];
+  if (!fitsDialog({ command, env: use.env, cwd: use.cwd })) {
+    return { error: "too_long_to_confirm" };
+  }
   return {
     record: {
       createdAt: now.toISOString(),
@@ -275,14 +322,14 @@ export function describeApproval(record) {
   if (record.command.length > 1) {
     lines.push("Arguments:");
     record.command.slice(1).forEach((argument, index) => {
-      lines.push(`  ${index + 1}: ${JSON.stringify(argument)}`);
+      lines.push(`  ${index + 1}: ${visible(argument)}`);
     });
   } else {
     lines.push("Arguments: none");
   }
   lines.push(`Directory: ${record.cwd}`, "Secrets the command receives:");
   for (const binding of record.env) {
-    lines.push(`  ${binding.name} = ${binding.field} of item ${binding.item}`);
+    lines.push(`  ${binding.name} = ${visible(binding.field)} of item ${binding.item}`);
   }
   lines.push("Pinned files (the approval stops working when one changes):");
   for (const pin of record.pins) lines.push(`  ${pin.path}`);
@@ -335,7 +382,7 @@ export async function approveFlow({ home, vault, ask, write, pathVariable = "", 
     const bindings = use.env.map((binding) => `${binding.name}=${binding.field}`).join(", ");
     write(
       `  ${index + 1}. ${use.time}\n` +
-        `     ${use.command.map((part) => JSON.stringify(part)).join(" ")}\n` +
+        `     ${use.command.map(visible).join(" ")}\n` +
         `     secrets: ${bindings}\n     in ${use.cwd}\n`,
     );
   });
@@ -345,7 +392,11 @@ export async function approveFlow({ home, vault, ask, write, pathVariable = "", 
   }
   const built = await buildApproval(uses[pick - 1], { pathVariable, now });
   if (built.error) {
-    write(`Cannot save this use: ${built.error.replaceAll("_", " ")}.\n`);
+    write(
+      built.error === "too_long_to_confirm"
+        ? "Cannot save this use: it is too long to show in full in the confirmation dialog.\n"
+        : `Cannot save this use: ${built.error.replaceAll("_", " ")}.\n`,
+    );
     return { cancelled: built.error };
   }
   write(`\nThis approval would let Claude run, without asking each time:\n\n`);

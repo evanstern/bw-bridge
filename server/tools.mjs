@@ -47,6 +47,8 @@ const MESSAGES = {
   approval_changed:
     "A file this approval pins has changed, so it no longer matches what the user approved. Only the user can fix this: `bw-bridge revoke`, then `bw-bridge approve`, in a terminal.",
   approval_declined: "The user did not allow this approval.",
+  approval_too_long:
+    "This approval is too long to show in full in the confirmation dialog, so it cannot run.",
   confirm_unsupported:
     "A saved approval needs a confirmation dialog, which is only available on macOS in this version.",
   bad_approvals: "The saved approvals file is invalid.",

@@ -8,6 +8,7 @@
 // the answer does not travel over a channel the model writes to.
 
 import { execFile } from "node:child_process";
+import { renderCommand, renderDirectory, visible } from "./approvals.mjs";
 
 const APPLESCRIPT = [
   "on run argv",
@@ -57,23 +58,25 @@ function clip(text, max) {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-/** The text the person reads. Vault text is clipped and shown as data. */
+/**
+ * The text the person reads. The command, the directory and the fields are
+ * shown in full: the bridge refuses an approval that does not fit (see
+ * fitsDialog). Only item names, which are vault text, are clipped.
+ */
 export function approvalMessage({ vault, approval, command, cwd, bindings }) {
   const lines = [
     `Claude wants to run the saved approval "${approval}" on vault "${vault}".`,
     "",
     "Command:",
-    clip(command.map((part, index) => (index === 0 ? part : JSON.stringify(part))).join(" "), 900),
+    renderCommand(command),
     "",
-    `Directory: ${clip(cwd, 300)}`,
+    `Directory: ${renderDirectory(cwd)}`,
     "",
     "Secrets the command receives:",
-    ...bindings
-      .slice(0, 20)
-      .map(
-        (binding) =>
-          `${binding.name} = ${clip(binding.field, 80)} of "${clip(binding.itemName ?? "?", 80)}"`,
-      ),
+    ...bindings.map(
+      (binding) =>
+        `${binding.name} = ${visible(binding.field)} of item ${visible(clip(binding.itemName ?? "?", 80))}`,
+    ),
     "",
     "Allow this approval to run until this Claude session ends?",
   ];

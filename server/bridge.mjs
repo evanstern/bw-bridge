@@ -9,6 +9,7 @@ import path from "node:path";
 import {
   APPROVAL_NAME,
   approvalDigest,
+  fitsDialog,
   loadApprovals,
   verifyPins,
 } from "./approvals.mjs";
@@ -602,6 +603,8 @@ export class Bridge {
       throw new BridgeError("approval_changed");
     }
     if (!(await verifyPins(pins))) throw new BridgeError("approval_changed");
+    // The person must be able to read all of it in the dialog.
+    if (!fitsDialog(record)) throw new BridgeError("approval_too_long");
 
     // Read the fields first: a locked vault stops here without a dialog, and
     // the dialog can name the items. A denial discards the values.

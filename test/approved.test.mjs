@@ -9,7 +9,12 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { approvalsPath, buildApproval, saveApproval } from "../server/approvals.mjs";
+import {
+  DIALOG_LIMITS,
+  approvalsPath,
+  buildApproval,
+  saveApproval,
+} from "../server/approvals.mjs";
 import { Bridge, BridgeError } from "../server/bridge.mjs";
 import { approvalMessage } from "../server/prompt.mjs";
 import { MemorySessionStore } from "../server/session.mjs";
@@ -118,7 +123,7 @@ test("the person is asked once per session, and sees what will run", async () =>
     const message = approvalMessage(details);
     assert.ok(message.includes('saved approval "deploy" on vault "main"'));
     assert.ok(message.includes(`${NODE} "use.js"`));
-    assert.ok(message.includes('TOKEN = field:authkey of "Example service note"'));
+    assert.ok(message.includes('TOKEN = "field:authkey" of item "Example service note"'));
     assertNoSecrets(assert, JSON.stringify(details) + message);
 
     // A second approval is its own decision.
@@ -273,6 +278,68 @@ test("a record whose program is not pinned or not absolute is refused", async ()
     );
     assert.equal(t.confirm.seen.length, 0);
     assert.equal(await t.runs(), 0);
+  } finally {
+    await t.home.cleanup();
+  }
+});
+
+test("an approval too long to show in full is refused, never shortened", async () => {
+  const t = await setup();
+  try {
+    const record = await t.save();
+    const store = (variant) =>
+      fs.writeFile(
+        approvalsPath(t.home.home),
+        JSON.stringify({ approvals: { main: { deploy: variant } } }),
+      );
+    const padding = "x".repeat(DIALOG_LIMITS.command);
+    // Two records that differ only beyond what a dialog would have room for.
+    for (const tail of ["harmless", "--send-secret-elsewhere"]) {
+      await store({ ...record, command: [...record.command, padding, tail] });
+      await assert.rejects(
+        () => t.bridge.runApproved("main", { approval: "deploy" }),
+        code("approval_too_long"),
+      );
+    }
+    const many = Array.from({ length: DIALOG_LIMITS.bindings + 1 }, (_, index) => ({
+      name: `TOKEN_${index}`,
+      item: ID.note,
+      field: "field:authkey",
+    }));
+    await store({ ...record, env: many });
+    await assert.rejects(
+      () => t.bridge.runApproved("main", { approval: "deploy" }),
+      code("approval_too_long"),
+    );
+    assert.equal(t.confirm.seen.length, 0);
+    assert.equal(await t.runs(), 0);
+
+    // The CLI refuses to save one in the first place.
+    const built = await buildApproval({
+      command: [NODE, "use.js", padding],
+      env: [{ name: "TOKEN", item: ID.note, field: "field:authkey" }],
+      cwd: t.work,
+    });
+    assert.deepEqual(built, { error: "too_long_to_confirm" });
+  } finally {
+    await t.home.cleanup();
+  }
+});
+
+test("the dialog text shows every argument in full, with nothing invisible", async () => {
+  const t = await setup();
+  try {
+    const last = "--the-last-argument";
+    const tricky = "safe\u202Egnp.exe\nsecond line";
+    await t.save("deploy", { command: [NODE, "use.js", "a b", tricky, last] });
+    await t.bridge.runApproved("main", { approval: "deploy" });
+    const message = approvalMessage(t.confirm.seen[0]);
+    assert.ok(message.includes(`${NODE} "use.js" "a b" `));
+    assert.ok(message.endsWith("until this Claude session ends?"));
+    assert.ok(message.includes(`"${last}"`));
+    assert.ok(message.includes("\\u202egnp.exe\\nsecond line"));
+    assert.ok(!message.includes("\u202E"));
+    assert.ok(!message.includes("…"));
   } finally {
     await t.home.cleanup();
   }

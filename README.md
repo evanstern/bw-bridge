@@ -194,7 +194,7 @@ command of its own.
 ### Save an approval
 
 1. Ask Claude to run the command with `run_with_secrets`. Approve that call.
-2. Run `approve` in a terminal. It needs a person at a keyboard and refuses piped input.
+2. Run `approve` in a terminal. It refuses piped input.
 
    ```bash
    node bin/bw-bridge.mjs approve personal
@@ -228,6 +228,12 @@ The allow rule covers every saved approval. Claude Code cannot limit it to one.
 
 The dialog exists because the approval file sits in a folder that Claude's
 shell can write. A record in that file is not proof that you approved it.
+`approve` refusing piped input is a speed bump only: a program that fakes a
+terminal gets past it. The dialog is the control.
+
+The dialog shows the whole command, never a shortened one. An approval too long
+to show in full cannot be saved or run: at most 600 characters of command, 200
+of directory and 6 fields.
 
 ### List and revoke
 

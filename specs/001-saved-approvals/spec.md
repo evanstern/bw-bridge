@@ -104,6 +104,9 @@ The operator approved a `run_with_secrets` call and wants to keep that approval.
 - **FR-008**: `run_approved` applies the same rules as `run_with_secrets`: use switch, collection
   limit, field rules, variable-name rules, clean child environment, scrub before cut, audit before
   run.
+- **FR-010**: The confirmation shows the whole command, directory and field list. An approval
+  that does not fit the dialog is refused by `approve` and by `run_approved`. Non-ASCII and
+  control characters are shown as escapes.
 - **FR-009**: The setup skill tells Claude never to run `approve` or `revoke`, and never to write
   to the bw-bridge home.
 

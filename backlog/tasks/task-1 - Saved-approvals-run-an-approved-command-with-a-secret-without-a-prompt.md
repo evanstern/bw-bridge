@@ -4,7 +4,7 @@ title: 'Saved approvals: run an approved command with a secret without a prompt'
 status: In Progress
 assignee: []
 created_date: '2026-12-10T20:40:00Z'
-updated_date: '2026-12-10T20:49:00Z'
+updated_date: '2026-12-10T20:52:00Z'
 labels: []
 dependencies: []
 ordinal: 1000
@@ -48,4 +48,6 @@ Per specs/001-saved-approvals/plan.md: approval store (server/approvals.mjs), co
 2026-12-10: built on task-1-saved-approvals. npm test: 103 pass, 0 fail. Eight mutation checks each caught by a test: no pin checks, no pin check after the dialog, confirmation skipped, confirmation keyed by name only, any truthy answer allows, unpinned program accepted, approve without a terminal, use switch unchecked. Real server smoke run: ten tools, list_approved and run_approved answer with fixed strings. The dialog's AppleScript compiles.
 
 AC 3 stays open: the confirmation is tested with an injected stand-in only. The real macOS dialog has not been shown to a person. Live check needed before Done: save one approval with the CLI, run it twice in one session (one dialog), deny once (nothing runs).
+
+2026-12-10, after review: the confirmation now shows the whole command, directory and field list, with non-ASCII and control characters as escapes. An approval that does not fit (600 characters of command, 200 of directory, 6 fields) is refused by approve and by run_approved. npm test: 105 pass. Two more mutation checks caught: too-long approvals allowed through, invisible characters not escaped.
 <!-- SECTION:NOTES:END -->
