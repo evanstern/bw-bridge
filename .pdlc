@@ -1,0 +1,17 @@
+{
+  "planted": "pdlc:bootstrap",
+  "version": "1.4.0",
+  "name": "bw-bridge",
+  "peers": [
+    "backlog",
+    "spec-kit"
+  ],
+  "peersOmitted": [
+    "jira"
+  ],
+  "hooks": [
+    "root-guard"
+  ],
+  "localOnly": false,
+  "plantedAt": "2026-12-10T20:35:06.731Z"
+}
