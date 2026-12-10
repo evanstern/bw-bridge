@@ -1,0 +1,20 @@
+{
+  "name": "bw-bridge",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Claude plugin: find items in Bitwarden and Vaultwarden vaults and pass a secret to a command, through a local MCP server.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "bw-bridge": "bin/bw-bridge.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

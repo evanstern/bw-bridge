@@ -1,0 +1,14 @@
+{
+  "name": "bw-bridge-local",
+  "description": "Local marketplace that serves bw-bridge from this checkout.",
+  "owner": {
+    "name": "evanstern"
+  },
+  "plugins": [
+    {
+      "name": "bw-bridge",
+      "source": "./",
+      "description": "Find items in Bitwarden and Vaultwarden vaults and pass a secret to a command, through a local MCP server. Never returns secret values."
+    }
+  ]
+}
