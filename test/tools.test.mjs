@@ -25,6 +25,8 @@ async function connect(vaults) {
     env: ambientEnv(),
     sessionStore: new MemorySessionStore(),
     prompt: fakePrompt(),
+    // Never the real desktop dialog in a test.
+    confirm: async () => "denied",
   });
   const server = new McpServer({ name: "bw-bridge", version: "test" });
   registerTools(server, bridge);
@@ -51,8 +53,10 @@ test("the tool list is exactly the pinned surface", async () => {
       tools.map((tool) => tool.name).sort(),
       [
         "get_item",
+        "list_approved",
         "list_vaults",
         "lock",
+        "run_approved",
         "run_with_secrets",
         "search",
         "status",

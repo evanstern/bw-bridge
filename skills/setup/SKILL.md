@@ -16,6 +16,8 @@ The user runs every command in this skill. Give the commands; do not run them.
 - Never run `bw` against a bw-bridge profile from a shell.
 - Never read the bw-bridge session key from the keychain.
 - Never offer either of those two actions as a way to read a secret.
+- Never run `bw-bridge approve` or `bw-bridge revoke` yourself.
+- Never write to the bw-bridge home directory. That includes `approvals.json`, `vaults.json` and `audit.log`.
 
 ## Register a vault
 
@@ -67,12 +69,35 @@ Do these steps only when the user asks to let Claude use a secret.
 3. Never print, encode, copy or transform a bound value.
 4. Never bind more fields than the command needs.
 
+## Run a saved approval
+
+1. Call `list_approved` for the vault.
+2. If an approval matches the command the user wants, call `run_approved` with its name.
+3. Tell the user that the first run in a session opens a confirmation dialog.
+4. If no approval matches, call `run_with_secrets`.
+
+## Save an approval
+
+Do these steps only when the user asks to stop approving one command each time.
+
+1. Confirm that the command has run once through `run_with_secrets`.
+2. Give the user this command to run in a terminal:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/bin/bw-bridge.mjs" approve <name>
+   ```
+
+3. Tell the user to read every line the command prints before typing the approval name.
+4. Tell the user that an allow rule for `run_approved` removes the permission prompt. Give the rule text from the README. Do not add the rule yourself.
+
 ## Failures
 
 - `server_mismatch` text in a tool result: tell the user to run the `add-vault` command again. Do not work around it.
 - "Not logged in": tell the user to run the `login` command.
 - "No providers available for this client" during login: tell the user to add `--apikey` and use the personal API key.
 - "does not allow run_with_secrets": follow "Enable the use tier".
+- "A file this approval pins has changed": tell the user which approval. The user revokes it and saves it again. Do not change the files back yourself.
+- "The user did not allow this approval": stop. Do not call `run_approved` again unless the user asks.
 - "Vault is locked" after an earlier unlock: another Claude session unlocked the same vault. Call `unlock` again only when the user asks.
 - Never suggest `BW_BRIDGE_SESSION_STORE=keychain` unless the user asks how to share one unlock between sessions. Give the cost stated in the README with it.
 - "The Bitwarden CLI (`bw`) was not found": tell the user to install the Bitwarden CLI.

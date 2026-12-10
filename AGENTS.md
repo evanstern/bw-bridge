@@ -13,10 +13,12 @@ items by metadata and can pass a secret to a command; it never returns a secret.
   - `project.mjs` — the allowlist that decides what item data a model sees
   - `bw.mjs` — the only module that spawns `bw`
   - `secrets.mjs`, `exec.mjs`, `scrub.mjs` — the use tier: pick a field, run the command, scrub its output
+  - `approvals.mjs` — saved approvals: the store, the file pins, the person-run approve flow
   - `session.mjs`, `lock.mjs`, `prompt.mjs`, `profiles.mjs` — session key store, per-vault lock, password dialog, vault profiles
-- `bin/bw-bridge.mjs` — the CLI a person runs to register a vault, log in, and enable the use tier
+- `bin/bw-bridge.mjs` — the CLI a person runs to register a vault, log in, enable the use tier, and save or revoke an approval
 - `skills/setup/` — tells Claude which commands to give the user
 - `test/` — `node --test` suite with a fake `bw`
+- `specs/` — Spec Kit specs, one directory per feature
 - `backlog/`, `.specify/`, `.claude/`, `.pdlc` — the development lifecycle: board, spec tooling, agent definitions and the root-guard hook. Not part of the plugin
 
 ## Commands
@@ -31,7 +33,7 @@ These are the security design. Do not change one without the operator's decision
 
 1. No tool returns a secret value on purpose. Item data reaches a model only through `server/project.mjs`, which is an allowlist. `run_with_secrets` returns command output only after `server/scrub.mjs` has removed the bound values.
 2. No tool changes vault contents. There is no create, edit, delete, Send or organization-admin tool.
-3. No tool registers a vault, enables the use tier, or logs in. A person runs those steps with `bin/bw-bridge.mjs`.
+3. No tool registers a vault, enables the use tier, logs in, or saves or revokes an approval. A person runs those steps with `bin/bw-bridge.mjs`.
 4. `bw` runs only with a bw-bridge-owned data directory. Never touch the default `bw` profile.
 5. A child `bw` never inherits `BW_SESSION`, `BW_CLIENTID` or `BW_CLIENTSECRET` from the parent environment.
 6. Secrets travel by environment variable or standard input. Never put a secret in a process argument, a file, a log or plugin configuration.
@@ -45,7 +47,13 @@ These are the security design. Do not change one without the operator's decision
 14. Every use is written to `audit.log` before the command runs. The record holds names and ids, never values.
 15. The session key stays in the server's memory by default. Keychain sharing is on only when a person sets `BW_BRIDGE_SESSION_STORE=keychain`. No code path reads a leftover shared key.
 
-Tests pin invariants 1, 2, 3, 5, 7, 8, 11, 12, 13, 14 and 15. Keep them green and extend them with any change to the tool surface.
+16. `run_approved` accepts a vault name and an approval name. It never accepts a command, a binding or a directory.
+17. A stored approval is not trusted alone. The person confirms each approval once per server session, and again when its record changes. Anything but an explicit yes runs nothing.
+18. `run_approved` runs the pinned absolute program path. It checks every pin before the confirmation and again before the run.
+19. The confirmation shows the whole command, directory and field list. An approval that does not fit is refused, never shortened. Only item names are clipped.
+20. `bw-bridge approve` refuses piped input and needs a typed confirmation. Add no flag or variable that skips either. This check is a speed bump; rule 17 is the control.
+
+Tests pin invariants 1, 2, 3, 5, 7, 8 and 11 through 20. Keep them green and extend them with any change to the tool surface.
 
 ## Known limits
 
@@ -54,12 +62,13 @@ Do not describe the plugin as stronger than this.
 - Scrubbing is best effort. A command built to leak a value can leak it.
 - An agent with a shell runs as the user. It can see a `bw` child's environment while a call runs. With keychain sharing on, it can also read the session key from the login keychain at any time.
 - Without sharing, an unlock in one Claude session locks the vault in every other session.
+- A pin covers the program and its file arguments, not the files those load. An agent that controls the desktop can click the confirmation.
 - The hard limits are the account's access, the vault's collection limit, and the permission prompt.
 
 ## Tests
 
 - Never run tests against a real vault, the real password dialog or the login keychain.
-- Use the fake CLI at `test/fixtures/fake-bw.mjs` and inject the session store and the prompt.
+- Use the fake CLI at `test/fixtures/fake-bw.mjs` and inject the session store, the prompt and the confirmation.
 - Never put a real hostname, item name or account name in a fixture.
 
 ## Worktrees
