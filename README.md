@@ -8,7 +8,7 @@ the conversation. One server handles several vaults at once: a bitwarden.com
 account, a Vaultwarden on your LAN, and a Vaultwarden on an external host are
 the same code path with a different server URL.
 
-**Status: version 0.2, early.** Tested against a fake CLI, and tried by hand
+**Status: version 0.3, early.** Tested against a fake CLI, and tried by hand
 against one real Vaultwarden. See [Not done yet](#not-done-yet).
 
 ## What Claude can do
@@ -23,12 +23,15 @@ against one real Vaultwarden. See [Not done yet](#not-done-yet).
 | `search` | Item metadata: id, name, type, username, URL hosts, folder and collection ids |
 | `get_item` | The same metadata, custom field names, and which secrets the item holds |
 | `run_with_secrets` | Runs one command with chosen fields in its environment; returns the scrubbed output. Off until you enable it for a vault |
+| `list_approved` | The saved approvals for a vault: names, commands, bindings, directories |
+| `run_approved` | Runs a saved approval by name. It accepts no command of its own |
 
 ## What Claude cannot do
 
 - Get a password, TOTP code, note, custom field value, card number or private key back from a tool.
 - Create, edit or delete anything in a vault.
 - Register a vault, change a vault's server, enable the use tier, or log in.
+- Save or revoke an approval.
 - See or supply your master password.
 
 ## What this protects, and what it does not
@@ -48,6 +51,8 @@ Read this before you rely on it.
   outside the rules you set for Claude's own shell tool.
 - **Some permission modes approve tools without asking.** Add the ask rule in
   [Force a prompt](#force-a-prompt) before you enable the use tier.
+- **A saved approval is only as fixed as the files it pins.** See
+  [What a saved approval does not cover](#what-a-saved-approval-does-not-cover).
 - **Code running as you can see the session key while a call runs.** The key
   stays in the server's memory, but each call passes it to the `bw` process in
   its environment, where your other processes can read it for about a second.
@@ -180,6 +185,77 @@ To turn the use tier off, run `add-vault` with `--deny-use`. bw-bridge records
 each use in `audit.log` under its home directory: the time, the vault, the item
 ids, the field names and the command. It never records a value.
 
+## Approve a command once, then run it without a prompt
+
+A saved approval is one exact command, one set of fields and one directory. You
+save it. Claude runs it by name with the `run_approved` tool, which accepts no
+command of its own.
+
+### Save an approval
+
+1. Ask Claude to run the command with `run_with_secrets`. Approve that call.
+2. Run `approve` in a terminal. It needs a person at a keyboard and refuses piped input.
+
+   ```bash
+   node bin/bw-bridge.mjs approve personal
+   ```
+
+3. Pick the use by its number.
+4. Read every line the command prints: the program, each argument, the directory, the fields and the pinned files.
+5. Type a name for the approval. Type the name again to save it.
+
+### Let `run_approved` skip the permission prompt
+
+Add this rule to `~/.claude/settings.json`. Keep the ask rule for `run_with_secrets`.
+
+```json
+{
+  "permissions": {
+    "allow": ["mcp__plugin_bw-bridge_vaults__run_approved"],
+    "ask": ["mcp__plugin_bw-bridge_vaults__run_with_secrets"]
+  }
+}
+```
+
+The allow rule covers every saved approval. Claude Code cannot limit it to one.
+
+### What happens on a run
+
+1. bw-bridge checks that the vault's use tier is on and that every pinned file is unchanged.
+2. The first run of an approval in a Claude session opens a dialog. It shows the command, the directory and each field with its item name.
+3. Choose "Allow for this session" to run it. Later runs of that approval in the same session open no dialog.
+4. An approval whose saved record changed opens the dialog again.
+
+The dialog exists because the approval file sits in a folder that Claude's
+shell can write. A record in that file is not proof that you approved it.
+
+### List and revoke
+
+```bash
+node bin/bw-bridge.mjs approvals
+```
+
+```bash
+node bin/bw-bridge.mjs revoke personal <approval>
+```
+
+An approval whose pinned file changed stops working. Revoke it and save it again.
+
+### What a saved approval does not cover
+
+- **Files the program loads.** bw-bridge pins the program and each argument
+  that names a file. It does not pin an import, a `package.json`, a Makefile or
+  a config file found by convention. Whoever can edit those can change what the
+  approved command does with your secret. `approve` warns when the program is
+  an interpreter or a task runner.
+- **The moment between the check and the start.** A file changed in that
+  instant is not caught.
+- **Who clicks the dialog.** An agent that controls your desktop can click it.
+- **Secrets in other vault items.** The approval names its items; it cannot
+  reach others.
+
+Prefer approvals whose program is a fixed tool with fixed arguments.
+
 ## Lock a vault from a terminal
 
 ```bash
@@ -209,7 +285,7 @@ from a shell, so a variable set in a shell profile may not reach it.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `BW_BRIDGE_HOME` | Where bw-bridge keeps `vaults.json`, `audit.log` and the CLI profiles | `~/.config/bw-bridge` |
+| `BW_BRIDGE_HOME` | Where bw-bridge keeps `vaults.json`, `approvals.json`, `audit.log` and the CLI profiles | `~/.config/bw-bridge` |
 | `BW_BRIDGE_BW_PATH` | Path of the `bw` executable | The path `add-vault` recorded, then `bw` on `PATH` |
 | `BW_BRIDGE_SESSION_STORE` | `keychain` turns session sharing on (macOS). `memory` keeps the default and also stops bw-bridge from touching the keychain at all | Memory. `lock` and `unlock` remove a shared key that an earlier run left in the keychain |
 
@@ -231,6 +307,8 @@ Code itself starts from.
 ## Not done yet
 
 - **Env file.** Writing chosen fields to a `0600` file. Deferred: a file at rest is readable by the agent's own file tools.
+- **Approvals that vary.** A saved approval is exact; there is no pattern for an argument that changes.
+- **A confirmation dialog off macOS.** Without one, `run_approved` refuses.
 - **Reveal tier.** An opt-in tool that returns one value, gated by a permission rule.
 - **A session broker.** One process that holds the session key and serves only the tools, so sessions can share an unlock without a key that other processes can read.
 - **TOTP codes** as a bindable field.

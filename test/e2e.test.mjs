@@ -33,7 +33,7 @@ test("the server starts over stdio and serves a locked vault", async () => {
     assert.equal(client.getServerVersion().name, "bw-bridge");
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 8);
+    assert.equal(tools.length, 10);
 
     const listed = await client.callTool({ name: "list_vaults", arguments: {} });
     assert.deepEqual(

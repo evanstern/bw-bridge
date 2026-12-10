@@ -22,6 +22,8 @@ function run(home, args) {
       process.execPath,
       [CLI, ...args],
       {
+        // A command that waits for typed input must fail the test, not hang it.
+        timeout: 20_000,
         env: {
           PATH: process.env.PATH,
           HOME: process.env.HOME,
@@ -163,6 +165,68 @@ test("lock locks the CLI profile", async () => {
     const result = await run(home, ["lock", "work"]);
     assert.equal(result.code, 0, result.stderr);
     assert.equal((await readJson(file)).session, null);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test("approve refuses when no person is at a terminal", async () => {
+  const home = await tempHome();
+  try {
+    await run(home, ["add-vault", "work", "https://vault.example.test", "--allow-use"]);
+    await fs.writeFile(
+      path.join(home, "audit.log"),
+      `${JSON.stringify({
+        time: "2026-01-01T00:00:00.000Z",
+        tool: "run_with_secrets",
+        vault: "work",
+        bound: [
+          { name: "TOKEN", item: "77777777-7777-4777-8777-777777777777", field: "password" },
+        ],
+        command: [process.execPath, "-e", "1"],
+        cwd: home,
+      })}\n`,
+    );
+    // The test runner's child has pipes, not a terminal: exactly an agent's shell.
+    const result = await run(home, ["approve", "work"]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /needs a person at a terminal/);
+    await assert.rejects(() => fs.stat(path.join(home, "approvals.json")));
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test("approvals lists what is saved and revoke removes it", async () => {
+  const home = await tempHome();
+  const { buildApproval, saveApproval } = await import("../server/approvals.mjs");
+  try {
+    assert.match((await run(home, ["approvals"])).stdout, /No saved approvals/);
+
+    const script = path.join(home, "deploy.sh");
+    await fs.writeFile(script, "#!/bin/sh\n", { mode: 0o755 });
+    const built = await buildApproval({
+      command: [script, "--fast"],
+      env: [{ name: "TOKEN", item: "77777777-7777-4777-8777-777777777777", field: "password" }],
+      cwd: home,
+    });
+    await saveApproval(home, "work", "deploy", built.record);
+
+    const listed = await run(home, ["approvals"]);
+    assert.equal(listed.code, 0, listed.stderr);
+    assert.match(listed.stdout, /work \/ deploy/);
+    assert.match(listed.stdout, /1: "--fast"/);
+    assert.match(listed.stdout, /Pinned files: unchanged/);
+    assert.match((await run(home, ["approvals", "other"])).stdout, /No saved approvals/);
+
+    await fs.appendFile(script, "echo changed\n");
+    assert.match((await run(home, ["approvals", "work"])).stdout, /CHANGED/);
+
+    assert.equal((await run(home, ["revoke", "work", "nope"])).code, 1);
+    assert.equal((await run(home, ["revoke", "work", "Bad Name"])).code, 1);
+    const revoked = await run(home, ["revoke", "work", "deploy"]);
+    assert.equal(revoked.code, 0, revoked.stderr);
+    assert.match((await run(home, ["approvals"])).stdout, /No saved approvals/);
   } finally {
     await fs.rm(home, { recursive: true, force: true });
   }

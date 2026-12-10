@@ -6,6 +6,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import {
+  APPROVAL_NAME,
+  approvalDigest,
+  loadApprovals,
+  verifyPins,
+} from "./approvals.mjs";
 import { classifyFailure, isSessionKey, parseJson, runBw } from "./bw.mjs";
 import { commandEnv, runCommand } from "./exec.mjs";
 import { withVaultLock } from "./lock.mjs";
@@ -17,7 +23,7 @@ import {
   profileDir,
 } from "./profiles.mjs";
 import { describe, isVisible, summarize } from "./project.mjs";
-import { promptPassword } from "./prompt.mjs";
+import { confirmApproval, promptPassword } from "./prompt.mjs";
 import { createScrubber } from "./scrub.mjs";
 import { FIELD_SPEC, extractField, isAllowedEnvName } from "./secrets.mjs";
 import { MemorySessionStore } from "./session.mjs";
@@ -50,6 +56,9 @@ export class Bridge {
   #store;
   #leftover;
   #prompt;
+  #confirm;
+  /** Digests of the approvals the person has allowed in this session. */
+  #confirmed = new Set();
   #memory = new Map();
   #serverChecked = new Map();
 
@@ -61,6 +70,8 @@ export class Bridge {
    * @param {object} [options.leftoverStore] A shared store this process does
    *   not read, cleared whenever the key it may hold has just become invalid.
    * @param {Function} [options.prompt] Master password prompt.
+   * @param {Function} [options.confirm] Asks the person to allow a saved
+   *   approval; resolves true, "denied" or "unsupported".
    */
   constructor({
     home,
@@ -68,12 +79,14 @@ export class Bridge {
     sessionStore = new MemorySessionStore(),
     leftoverStore = null,
     prompt = promptPassword,
+    confirm = confirmApproval,
   }) {
     this.#home = home;
     this.#env = env;
     this.#store = sessionStore;
     this.#leftover = leftoverStore;
     this.#prompt = prompt;
+    this.#confirm = confirm;
   }
 
   /** Remove a dead shared key an earlier run left behind. Never read it. */
@@ -397,10 +410,8 @@ export class Bridge {
    * values go to the child process only; its output is scrubbed before it is
    * returned. Scrubbing is best effort: see server/scrub.mjs.
    */
-  async runWithSecrets(name, { command, env: bindings, cwd, timeoutSeconds } = {}) {
-    const vault = await this.#vault(name);
-    if (!vault.profile.allowUse) throw new BridgeError("use_not_allowed");
-
+  /** The checks every use shares, whoever supplied the command. */
+  async #checkUse({ command, bindings, cwd }) {
     if (
       !Array.isArray(command) ||
       command.length === 0 ||
@@ -437,16 +448,17 @@ export class Bridge {
     } catch {
       throw new BridgeError("invalid_cwd");
     }
-    const seconds = Math.min(
-      Math.max(Number(timeoutSeconds) || DEFAULT_TIMEOUT_S, 1),
-      MAX_TIMEOUT_S,
-    );
+  }
 
-    // Read the fields under the vault lock; run the command outside it.
+  /**
+   * Read the bound fields under the vault lock. Returns the values and each
+   * item's name; the names are vault text, for a person to read.
+   */
+  async #readSecrets(vault, bindings) {
     const allowed = vault.profile.allowedCollections;
-    const secrets = await withVaultLock(vault.dataDir, async () => {
+    return withVaultLock(vault.dataDir, async () => {
       const items = new Map();
-      const picked = [];
+      const secrets = [];
       for (const binding of bindings) {
         if (!items.has(binding.item)) {
           const result = await this.#withSession(vault, (session) =>
@@ -465,17 +477,27 @@ export class Bridge {
         }
         const field = extractField(items.get(binding.item), binding.field);
         if (field.error) throw new BridgeError(field.error);
-        picked.push({ name: binding.name, value: field.value });
+        secrets.push({ name: binding.name, value: field.value });
       }
-      return picked;
+      const itemNames = new Map(
+        [...items].map(([id, item]) => [id, typeof item.name === "string" ? item.name : ""]),
+      );
+      return { secrets, itemNames };
     });
+  }
 
+  /** Record the use, run the command outside the vault lock, scrub the output. */
+  async #runBound({ vaultName, audit, command, bindings, cwd, timeoutSeconds, secrets }) {
+    const seconds = Math.min(
+      Math.max(Number(timeoutSeconds) || DEFAULT_TIMEOUT_S, 1),
+      MAX_TIMEOUT_S,
+    );
     const bound = bindings.map(({ name: variable, item, field }) => ({
       name: variable,
       item,
       field,
     }));
-    await this.#audit({ tool: "run_with_secrets", vault: name, bound, command, cwd });
+    await this.#audit({ ...audit, vault: vaultName, bound, command, cwd });
 
     const result = await runCommand({
       command,
@@ -504,7 +526,7 @@ export class Bridge {
     const out = tail(stdout.text);
     const err = tail(stderr.text);
     return {
-      vault: name,
+      vault: vaultName,
       exitCode: result.exitCode,
       timedOut: result.timedOut,
       bound,
@@ -513,5 +535,117 @@ export class Bridge {
       stdout: out.text,
       stderr: err.text,
     };
+  }
+
+  async runWithSecrets(name, { command, env: bindings, cwd, timeoutSeconds } = {}) {
+    const vault = await this.#vault(name);
+    if (!vault.profile.allowUse) throw new BridgeError("use_not_allowed");
+    await this.#checkUse({ command, bindings, cwd });
+    const { secrets } = await this.#readSecrets(vault, bindings);
+    return this.#runBound({
+      vaultName: name,
+      audit: { tool: "run_with_secrets" },
+      command,
+      bindings,
+      cwd,
+      timeoutSeconds,
+      secrets,
+    });
+  }
+
+  async #approvals(name) {
+    try {
+      return (await loadApprovals(this.#home)).approvals[name] ?? {};
+    } catch {
+      throw new BridgeError("bad_approvals");
+    }
+  }
+
+  /** The saved approvals for a vault. No values, and nothing a tool can change. */
+  async listApproved(name) {
+    await this.#vault(name);
+    const saved = await this.#approvals(name);
+    return {
+      vault: name,
+      approvals: Object.entries(saved).map(([approval, record]) => ({
+        name: approval,
+        command: record.command,
+        env: record.env,
+        cwd: record.cwd,
+        createdAt: record.createdAt,
+      })),
+    };
+  }
+
+  /**
+   * Run a saved approval. The caller supplies a name and nothing else: the
+   * command, the bindings and the directory come from the store.
+   *
+   * The store is a file that other processes can write, so a record alone is
+   * not trusted. The person confirms each approval once per server session,
+   * and again whenever its record changes.
+   */
+  async runApproved(name, { approval, timeoutSeconds } = {}) {
+    const vault = await this.#vault(name);
+    if (!vault.profile.allowUse) throw new BridgeError("use_not_allowed");
+    if (typeof approval !== "string" || !APPROVAL_NAME.test(approval)) {
+      throw new BridgeError("no_such_approval");
+    }
+    const record = (await this.#approvals(name))[approval];
+    if (!record) throw new BridgeError("no_such_approval");
+    const { command, env: bindings, cwd, pins } = record;
+
+    await this.#checkUse({ command, bindings, cwd });
+    // The program runs by the absolute path that was pinned, never by a PATH
+    // lookup in this process's environment.
+    if (!path.isAbsolute(command[0]) || !pins.some((pin) => pin.path === command[0])) {
+      throw new BridgeError("approval_changed");
+    }
+    if (!(await verifyPins(pins))) throw new BridgeError("approval_changed");
+
+    // Read the fields first: a locked vault stops here without a dialog, and
+    // the dialog can name the items. A denial discards the values.
+    const { secrets, itemNames } = await this.#readSecrets(vault, bindings);
+
+    const digest = approvalDigest(name, approval, record);
+    if (!this.#confirmed.has(digest)) {
+      let answer;
+      try {
+        answer = await this.#confirm({
+          vault: name,
+          approval,
+          command,
+          cwd,
+          bindings: bindings.map((binding) => ({
+            name: binding.name,
+            field: binding.field,
+            itemName: itemNames.get(binding.item),
+          })),
+        });
+      } catch {
+        answer = "denied";
+      }
+      // Fail closed: anything but an explicit yes runs nothing.
+      if (answer !== true) {
+        throw new BridgeError(
+          answer === "unsupported" ? "confirm_unsupported" : "approval_declined",
+        );
+      }
+      this.#confirmed.add(digest);
+    }
+
+    // The dialog can stay open for minutes: check the files again.
+    if (!(await verifyPins(pins))) throw new BridgeError("approval_changed");
+
+    const result = await this.#runBound({
+      vaultName: name,
+      audit: { tool: "run_approved", approval },
+      command,
+      bindings,
+      cwd,
+      timeoutSeconds,
+      secrets,
+    });
+    return { approval, ...result };
   }
 }

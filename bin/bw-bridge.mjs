@@ -3,10 +3,21 @@
 //
 // Registering a vault and logging in are deliberately not MCP tools. A model
 // that could point a vault at a server and then ask for a login would be a
-// credential-phishing path, so both steps stay with the person.
+// credential-phishing path, so both steps stay with the person. Saving an
+// approval stays here for the same reason: it removes a prompt, so only a
+// person at a terminal may do it.
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import readline from "node:readline/promises";
+import {
+  APPROVAL_NAME,
+  approveFlow,
+  describeApproval,
+  loadApprovals,
+  revokeApproval,
+  verifyPins,
+} from "../server/approvals.mjs";
 import { parseJson, runBw, runBwInteractive } from "../server/bw.mjs";
 import { createSessionStore, leftoverSharedStore } from "../server/session.mjs";
 import {
@@ -30,6 +41,9 @@ const USAGE = `Usage:
   bw-bridge logout <name>
   bw-bridge lock <name>
   bw-bridge status <name>
+  bw-bridge approve <name>            Save a past use as a standing approval
+  bw-bridge approvals [name]          List saved approvals
+  bw-bridge revoke <name> <approval>  Remove a saved approval
   bw-bridge list
   bw-bridge home
 
@@ -267,6 +281,87 @@ async function lock(home, env, args) {
   process.stdout.write(`Vault "${name}" is locked.\n`);
 }
 
+async function approve(home, env, args) {
+  const [name] = args;
+  if (!VAULT_NAME.test(name ?? "")) die("Invalid vault name.");
+  const config = await loadConfig(home);
+  if (!config.vaults[name]) die(`Unknown vault "${name}".`);
+  // An approval removes a permission prompt, so a person has to be the one
+  // typing. Piped or scripted input is refused; there is no flag to skip this.
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    die(
+      "`bw-bridge approve` needs a person at a terminal. It does not accept piped input.",
+    );
+  }
+  if (!config.vaults[name].allowUse) {
+    process.stdout.write(
+      `Note: the use tier is off for "${name}", so a saved approval cannot run yet.\n\n`,
+    );
+  }
+  const terminal = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const result = await approveFlow({
+      home,
+      vault: name,
+      ask: (question) => terminal.question(question),
+      write: (text) => process.stdout.write(text),
+      pathVariable: env.PATH ?? "",
+    });
+    if (result.saved) {
+      process.stdout.write(
+        "Claude can now run it with the run_approved tool. The first run in each Claude\n" +
+          "session shows a confirmation dialog.\n",
+      );
+    }
+  } finally {
+    terminal.close();
+  }
+}
+
+async function approvals(home, args) {
+  const [only] = args;
+  if (only !== undefined && !VAULT_NAME.test(only)) die("Invalid vault name.");
+  let store;
+  try {
+    store = await loadApprovals(home);
+  } catch {
+    die("The saved approvals file is invalid.");
+  }
+  const vaults = Object.entries(store.approvals).filter(
+    ([vault]) => only === undefined || vault === only,
+  );
+  if (vaults.every(([, saved]) => Object.keys(saved).length === 0)) {
+    process.stdout.write("No saved approvals.\n");
+    return;
+  }
+  for (const [vault, saved] of vaults) {
+    for (const [approval, record] of Object.entries(saved)) {
+      const intact = await verifyPins(record.pins);
+      process.stdout.write(
+        `${vault} / ${approval}  (saved ${record.createdAt})\n` +
+          describeApproval(record)
+            .map((line) => `  ${line}`)
+            .join("\n") +
+          `\n  Pinned files: ${intact ? "unchanged" : "CHANGED - this approval will not run"}\n\n`,
+      );
+    }
+  }
+}
+
+async function revoke(home, args) {
+  const [name, approval] = args;
+  if (!VAULT_NAME.test(name ?? "")) die("Invalid vault name.");
+  if (!APPROVAL_NAME.test(approval ?? "")) die("Invalid approval name.");
+  let removed;
+  try {
+    removed = await revokeApproval(home, name, approval);
+  } catch {
+    die("The saved approvals file is invalid.");
+  }
+  if (!removed) die(`No approval named "${approval}" for vault "${name}".`);
+  process.stdout.write(`Revoked approval "${approval}" for vault "${name}".\n`);
+}
+
 async function status(home, env, args) {
   const vault = await requireVault(home, args[0], env);
   process.stdout.write(
@@ -310,6 +405,15 @@ switch (command) {
     break;
   case "status":
     await status(home, env, args);
+    break;
+  case "approve":
+    await approve(home, env, args);
+    break;
+  case "approvals":
+    await approvals(home, args);
+    break;
+  case "revoke":
+    await revoke(home, args);
     break;
   case "list":
     await list(home);
